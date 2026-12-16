@@ -30,6 +30,8 @@ If you like WFB-ng you can support author via:
 - https://boosty.to/svpcom/donate
 - `bitcoin:bc1qfvlsvr0ea7tzzydngq5cflf4yypemlacgt6t05`
 
+![Human made](doc/human_made_800.png)
+
 ## Wiki: [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/svpcom/wfb-ng)
 See https://github.com/svpcom/wfb-ng/wiki for additional info
 
