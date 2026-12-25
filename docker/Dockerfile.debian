@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y lsb-release && \
     libpcap-dev libsodium-dev libevent-dev \
     python3-twisted python3-pyroute2 \
     python3-all python3-all-dev \
-    python3-serial dh-python python3-setuptools python3-msgpack \
+    python3-serial dh-python python3-setuptools python3-msgpack python3-jinja2 python3-yaml \
     libgstrtspserver-1.0-dev procps net-tools iproute2 iputils-ping \
     $(bash -c '[ $(lsb_release -r -s) == "20.04" ] && echo "cmake-mozilla" || echo "cmake"' )
 

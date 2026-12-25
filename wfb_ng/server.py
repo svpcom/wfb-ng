@@ -120,7 +120,9 @@ def init_wlans(max_bw, wlans):
             if not b'type monitor' in monitor_mode_satus:
                 yield call_and_check_rc('ip', 'link', 'set', wlan, 'down')
                 yield call_and_check_rc('iw', 'dev', wlan, 'set', 'monitor', 'otherbss')
-                yield call_and_check_rc('ip', 'link', 'set', wlan, 'up')
+
+            # a card already in monitor mode may be down
+            yield call_and_check_rc('ip', 'link', 'set', wlan, 'up')
 
             # You can set own frequency channel for each card
             if isinstance(settings.common.wifi_channel, dict):
