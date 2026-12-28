@@ -336,7 +336,7 @@ public:
     uint32_t count_p_frags_lost;
 
 protected:
-    virtual void send_to_socket(const uint8_t *payload, uint16_t packet_size) = 0;
+    virtual bool send_to_socket(const uint8_t *payload, uint16_t packet_size) = 0;
 
 private:
     Aggregator(const Aggregator&);
@@ -362,6 +362,9 @@ private:
     int fec_n;  // RS total number of fragments in block
     uint8_t session_hash[crypto_generichash_BYTES];
 
+    uint32_t undelivered;  // since undelivered_log_ts
+    int undelivered_errno;
+    uint64_t undelivered_log_ts;
     uint64_t next_seq;  // the packet expected next, 0 before the first one of a session
     rx_ring_item_t rx_ring[RX_RING_SIZE];
     int rx_ring_front; // current packet
@@ -397,7 +400,7 @@ public:
     virtual ~AggregatorUDPv4();
 
 protected:
-    virtual void send_to_socket(const uint8_t *payload, uint16_t packet_size);
+    virtual bool send_to_socket(const uint8_t *payload, uint16_t packet_size);
 
 private:
     AggregatorUDPv4(const AggregatorUDPv4&);
@@ -415,7 +418,7 @@ public:
     virtual ~AggregatorUNIX();
 
 protected:
-    virtual void send_to_socket(const uint8_t *payload, uint16_t packet_size);
+    virtual bool send_to_socket(const uint8_t *payload, uint16_t packet_size);
 
 private:
     AggregatorUNIX(const AggregatorUNIX&);

@@ -283,7 +283,8 @@ Aggregator::Aggregator(const string &keypair, uint64_t epoch, uint32_t channel_i
     count_p_all(0), count_b_all(0), count_p_dec_err(0), count_p_session(0), count_p_data(0), count_p_fec_recovered(0),
     count_p_lost(0), count_p_bad(0), count_p_override(0), count_p_outgoing(0), count_b_outgoing(0), count_p_frags(0),
     count_p_frags_lost(0),
-    fec_p(NULL), fec_k(-1), fec_n(-1), next_seq(0), rx_ring{}, rx_ring_front(0), rx_ring_alloc(0),
+    fec_p(NULL), fec_k(-1), fec_n(-1), undelivered(0), undelivered_errno(0), undelivered_log_ts(0),
+    next_seq(0), rx_ring{}, rx_ring_front(0), rx_ring_alloc(0),
     last_known_block((uint64_t)-1), block_timeout(0), pending_block((uint64_t)-1), epoch(epoch), channel_id(channel_id),
     decrypted_packets(AGG_ROTATE_MS)
 {
@@ -736,6 +737,13 @@ void Aggregator::dump_stats(void)
         WFB_ERR("%u packets lost\n", count_p_lost);
     }
 
+    if(undelivered && ts >= undelivered_log_ts + 1000)
+    {
+        WFB_ERR("%u packets not delivered to the local socket: %s\n", undelivered, strerror(undelivered_errno));
+        undelivered = 0;
+        undelivered_log_ts = ts;
+    }
+
     clear_stats();
 }
 
@@ -1143,9 +1151,16 @@ void Aggregator::send_packet(int ring_idx, int fragment_idx)
     }
     else if(!(flags & WFB_PACKET_FEC_ONLY))
     {
-        send_to_socket(payload, packet_size);
-        count_p_outgoing += 1;
-        count_b_outgoing += packet_size;
+        if(send_to_socket(payload, packet_size))
+        {
+            count_p_outgoing += 1;
+            count_b_outgoing += packet_size;
+        }
+        else
+        {
+            undelivered += 1;
+            undelivered_errno = errno;
+        }
     }
 }
 
@@ -1219,9 +1234,9 @@ AggregatorUDPv4::~AggregatorUDPv4()
     close(sockfd);
 }
 
-void AggregatorUDPv4::send_to_socket(const uint8_t *payload, uint16_t packet_size)
+bool AggregatorUDPv4::send_to_socket(const uint8_t *payload, uint16_t packet_size)
 {
-    sendto(sockfd, payload, packet_size, MSG_DONTWAIT, (sockaddr*)&saddr, sizeof(saddr));
+    return sendto(sockfd, payload, packet_size, MSG_DONTWAIT, (sockaddr*)&saddr, sizeof(saddr)) >= 0;
 }
 
 AggregatorUNIX::AggregatorUNIX(const std::string &socket_path, const std::string &keypair, uint64_t epoch, uint32_t channel_id, int snd_buf_size) : \
@@ -1249,9 +1264,10 @@ AggregatorUNIX::~AggregatorUNIX()
     close(sockfd);
 }
 
-void AggregatorUNIX::send_to_socket(const uint8_t *payload, uint16_t packet_size)
+bool AggregatorUNIX::send_to_socket(const uint8_t *payload, uint16_t packet_size)
 {
-    sendto(sockfd, payload, packet_size, MSG_DONTWAIT, (sockaddr*)&saddr, sizeof(sa_family_t) + strlen(saddr.sun_path + 1) + 1);
+    return sendto(sockfd, payload, packet_size, MSG_DONTWAIT, (sockaddr*)&saddr,
+                  sizeof(sa_family_t) + strlen(saddr.sun_path + 1) + 1) >= 0;
 }
 
 void radio_loop(int argc, char* const *argv, int optind, uint32_t channel_id, unique_ptr<BaseAggregator> &agg, int log_interval, int rcv_buf_size)

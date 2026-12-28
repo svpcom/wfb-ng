@@ -86,8 +86,11 @@ typedef struct {
     unsigned int agg_timeout_ms;   // 0: no aggregation
     uint64_t last_push_us;         // the previous packet from the tun
     int pkt_sem;
+    unsigned int undelivered;      // batches, since the last message about them
+    int undelivered_errno;
     struct event *ev_ping;
     struct event *ev_agg_timeout;
+    struct event *ev_undelivered;  // pending for a second after a message
     struct event *ev_socket_read;
     struct event *ev_tun_write;
     in_packet_buffer_t in_buf;     // TUN -> socket
@@ -183,11 +186,35 @@ static bool is_ctl_packet(const uint8_t *pkt, size_t len)
     return false;
 }
 
+static uint64_t monotonic_us(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
 static void stream_set_agg_timeout(stream_t *s)
 {
     struct timeval tv = { .tv_sec = s->agg_timeout_ms / 1000,
                           .tv_usec = (s->agg_timeout_ms % 1000) * 1000 };
     event_add(s->ev_agg_timeout, &tv);
+}
+
+static void stream_log_undelivered(stream_t *s)
+{
+    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+
+    if(s->undelivered == 0) return;
+
+    fprintf(stderr, "%s: %u batches not delivered to the socket: %s\n", s->name, s->undelivered, strerror(s->undelivered_errno));
+    s->undelivered = 0;
+    event_add(s->ev_undelivered, &tv);
+}
+
+static void ev_undelivered_cb(evutil_socket_t fd, short flags, void *arg)
+{
+    stream_log_undelivered((stream_t*)arg);
 }
 
 // Send the ready batch, keep the packet that did not fit as the next one
@@ -201,7 +228,16 @@ static void stream_send_batch(stream_t *s)
     // reset ping semaphore
     s->pkt_sem = 1;
 
-    sendto(s->fd, buf->data, buf->batch_size, MSG_DONTWAIT, (struct sockaddr*)&s->peer_addr, s->peer_len);
+    if(sendto(s->fd, buf->data, buf->batch_size, MSG_DONTWAIT, (struct sockaddr*)&s->peer_addr, s->peer_len) < 0)
+    {
+        s->undelivered += 1;
+        s->undelivered_errno = errno;
+
+        if(!event_pending(s->ev_undelivered, EV_TIMEOUT, NULL))
+        {
+            stream_log_undelivered(s);
+        }
+    }
 
     WFB_DBG("%s: socket_write: batch_size=%zu, data_size=%zu\n", s->name, buf->batch_size, buf->data_size);
 
@@ -217,14 +253,6 @@ static void stream_send_batch(stream_t *s)
     }
 
     assert(buf->data_size <= mtu);
-}
-
-static uint64_t monotonic_us(void)
-{
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
 // Room for another packet like the last one; without it the batch has
@@ -662,11 +690,13 @@ static int stream_start(stream_t *s, int fd, const struct sockaddr *peer, sockle
 
     s->ev_ping = event_new(ev_base, -1, EV_PERSIST, &ev_ping_cb, s);
     s->ev_agg_timeout = event_new(ev_base, -1, EV_TIMEOUT, &ev_agg_timeout_cb, s);
+    s->ev_undelivered = event_new(ev_base, -1, EV_TIMEOUT, &ev_undelivered_cb, s);
     s->ev_socket_read = event_new(ev_base, s->fd, EV_READ, &ev_socket_read_cb, s);
     s->ev_tun_write = event_new(ev_base, tun_fd, EV_WRITE, &ev_tun_write_cb, s);
 
     assert(s->ev_ping != NULL);
     assert(s->ev_agg_timeout != NULL);
+    assert(s->ev_undelivered != NULL);
     assert(s->ev_socket_read != NULL);
     assert(s->ev_tun_write != NULL);
 
@@ -708,9 +738,11 @@ static int stream_start_unix(stream_t *s, const char *prefix, unsigned int agg_t
 static void stream_stop(stream_t *s)
 {
     if (s->fd < 0) return;
+    stream_log_undelivered(s);
     close(s->fd);
     event_free(s->ev_ping);
     event_free(s->ev_agg_timeout);
+    event_free(s->ev_undelivered);
     event_free(s->ev_socket_read);
     event_free(s->ev_tun_write);
 }

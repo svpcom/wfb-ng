@@ -19,6 +19,10 @@
 #
 
 import os
+import re
+import signal
+import socket
+import subprocess
 import time
 from twisted import version as twisted_version
 from twisted.python import log
@@ -73,6 +77,49 @@ class TUNTAPTestCase(unittest.TestCase):
 
         return getProcessOutputAndValue('bash', env=os.environ, stdinBytes=test_script.encode())\
             .addCallback(_got_rc)
+
+
+class TunUndeliveredTestCase(unittest.TestCase):
+    if os.geteuid() != 0 or not os.path.exists('/dev/net/tun'):
+        skip = "Root requires"
+
+    def run_tun(self, seconds, sig):
+        """Send 24 packets while nothing listens to the stream and return the batches that wfb_tun has reported."""
+
+        bindir = os.path.join(os.path.dirname(__file__), '../..')
+        name = 'tunlost%d' % (os.getpid() % 10000,)
+        p = subprocess.Popen([os.path.join(bindir, 'wfb_tun'), '-t', name, '-a', '192.168.78.1/24',
+                              '-T', '0', '-P', '0', '-U', name], stderr=subprocess.PIPE)
+        self.addCleanup(p.stderr.close)
+
+        try:
+            for _ in range(100):
+                if b'192.168.78.1' in subprocess.check_output(['ip', 'addr']):
+                    break
+                time.sleep(0.05)
+
+            # the kernel sends packets of IPv6 by itself, and each of them is one more loss
+            with open('/proc/sys/net/ipv6/conf/%s/disable_ipv6' % (name,), 'w') as f:
+                f.write('1')
+
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                for _ in range(24):
+                    s.sendto(b'x' * 100, ('192.168.78.2', 9))
+
+            time.sleep(seconds)
+        finally:
+            p.send_signal(sig)
+            err = p.communicate(timeout=5)[1].decode()
+
+        return [int(n) for n in re.findall(r'data: ([0-9]+) batches not delivered', err)]
+
+    def test_all_losses_are_reported_without_another_one(self):
+        counts = self.run_tun(1.5, signal.SIGKILL)
+        self.assertGreaterEqual(sum(counts), 24)
+        self.assertLessEqual(len(counts), 3)
+
+    def test_stop_reports_the_rest(self):
+        self.assertGreaterEqual(sum(self.run_tun(0.2, signal.SIGTERM)), 24)
 
 
 class TUNTAPProtocolTestCase(unittest.TestCase):

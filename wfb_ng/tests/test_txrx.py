@@ -738,3 +738,17 @@ class UNIXTXRXTestCase(TXRXTestCase):
         self.cmd_ep.stopListening()
         # Wait for tx/rx processes to die
         yield defer.DeferredList([self.rx_df, self.tx_df])
+
+    @defer.inlineCallbacks
+    def test_a_packet_nobody_took_is_not_out(self):
+        yield self.cmdp.set_fec_timeout(0)
+        for i in range(2):
+            self.txp.send_msg(b'm%d' % (i + 1,))
+        yield wait_for(lambda: len(self.txp.rxq) >= 3)
+        for i in (0, 1):
+            self.rxp.send_msg(self.txp.rxq[i])
+        yield wait_for(lambda: len(self.rxp.rxq) >= 1)
+        yield self.rx_ep.stopListening()
+        self.rxp.send_msg(self.txp.rxq[2])
+        yield wait_for(lambda: self.ap.rx_stats is not None and self.ap.rx_stats['data'][1] >= 2)
+        self.assertEqual((self.ap.rx_stats['out'][1], self.ap.rx_stats['lost'][1]), (1, 0))
