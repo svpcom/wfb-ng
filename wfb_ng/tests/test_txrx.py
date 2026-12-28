@@ -557,6 +557,13 @@ class TXRXTestCase(unittest.TestCase):
         self.assertEqual([b'm%d' % (i + 1,) for i in range(7)], self.rxp.rxq)
 
     @defer.inlineCallbacks
+    def test_cmd_radio_takes_every_bandwidth(self):
+        for bandwidth in (5, 10, 20, 40, 80, 160):
+            vht = bandwidth > 40
+            yield self.cmdp.set_radio(stbc=0, ldpc=False, short_gi=False, bandwidth=bandwidth, mcs_index=1,
+                                      vht_mode=vht, vht_nss=1 if vht else 0)
+
+    @defer.inlineCallbacks
     def test_cmd_radio_invalid_args(self):
         self.assertEqual(len(self.txp.rxq), 0)
         yield self.cmdp.set_fec_timeout(0)
