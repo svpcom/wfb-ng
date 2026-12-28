@@ -302,6 +302,18 @@ class TXRXTestCase(unittest.TestCase):
         self.assertEqual([b'm%d' % (i + 1,) for i in range(24)], self.rxp.rxq)
         self.assertEqual((self.ap.rx_stats['frags'][1], self.ap.rx_stats['frags_lost'][1]), (24, 0))
 
+    @defer.inlineCallbacks
+    def test_the_data_of_the_next_block_go_out_with_the_one_that_held_them(self):
+        # the data packet 4 of block 1 comes after the first two of block 2
+        yield self.cmdp.set_fec_timeout(0)
+        for i in range(16):
+            self.txp.send_msg(b'm%d' % (i + 1,))
+        yield wait_for(lambda: len(self.txp.rxq) >= 25)
+        for i in (0, 1, 2, 3, 5, 6, 7, 8, 13, 14, 4):
+            self.rxp.send_msg(self.txp.rxq[i])
+        yield wait_for(lambda: len(self.rxp.rxq) >= 10, timeout=1.0)
+        self.assertEqual([b'm%d' % (i + 1,) for i in range(10)], self.rxp.rxq)
+
     def test_keys(self):
         keys = [open(k, 'rb').read() for k in ('gs.key', 'drone.key')]
         self.assertEqual(len(keys), 2)
@@ -611,6 +623,22 @@ class BlockTimeoutTestCase(TXRXTestCase):
                          self.rxp.rxq)
         yield wait_for(lambda: self.ap.rx_stats is not None and self.ap.rx_stats['frags'][1] >= 12)
         self.assertEqual((self.ap.rx_stats['frags'][1], self.ap.rx_stats['frags_lost'][1]), (12, 4))
+
+
+    @defer.inlineCallbacks
+    def test_the_next_block_does_not_wait_its_own_timeout(self):
+        # block 1 is lost but for two packets, block 2 begins 200 ms later
+        yield self.cmdp.set_fec_timeout(0)
+        for i in range(16):
+            self.txp.send_msg(b'm%d' % (i + 1,))
+        yield wait_for(lambda: len(self.txp.rxq) >= 25)
+        for i in (0, 2, 3):
+            self.rxp.send_msg(self.txp.rxq[i])
+        yield df_sleep(0.2)
+        self.rxp.send_msg(self.txp.rxq[13])
+        yield wait_for(lambda: len(self.rxp.rxq) >= 2)
+        yield wait_for(lambda: len(self.rxp.rxq) >= 3, timeout=0.1)
+        self.assertEqual([b'm2', b'm3', b'm9'], self.rxp.rxq)
 
 
 class KeyDerivationTestCase(TXRXTestCase):

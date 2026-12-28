@@ -604,9 +604,29 @@ void Aggregator::flush(void)
                 send_packet(rx_ring_front, f_idx);
             }
         }
-        close_block(rx_ring_front);
-        rx_ring_front = modN(rx_ring_front + 1, RX_RING_SIZE);
-        rx_ring_alloc -= 1;
+        close_front_block();
+        send_ready();
+    }
+}
+
+
+// The data of the oldest block up to its first gap wait for nothing. A block
+// all sent closes and makes the next one the oldest
+void Aggregator::send_ready(void)
+{
+    while(rx_ring_alloc > 0)
+    {
+        rx_ring_item_t *p = &rx_ring[rx_ring_front];
+
+        while(p->fragment_to_send_idx < fec_k && p->fragment_map[p->fragment_to_send_idx])
+        {
+            send_packet(rx_ring_front, p->fragment_to_send_idx);
+            p->fragment_to_send_idx += 1;
+        }
+
+        if(p->fragment_to_send_idx < fec_k) break;
+
+        close_front_block();
     }
 }
 
@@ -618,7 +638,7 @@ void Aggregator::count_block(int received)
 }
 
 
-void Aggregator::close_block(int ring_idx)
+void Aggregator::close_front_block(void)
 {
     // the block closed before it gives its counters: older ones are out
     // of the ring by now
@@ -627,16 +647,20 @@ void Aggregator::close_block(int ring_idx)
         count_block(pending_fragments.count());
     }
 
-    pending_block = rx_ring[ring_idx].block_idx;
+    pending_block = rx_ring[rx_ring_front].block_idx;
     pending_fragments.reset();
 
     for(int f_idx = 0; f_idx < fec_n; f_idx++)
     {
-        if(rx_ring[ring_idx].fragment_map[f_idx])
+        if(rx_ring[rx_ring_front].fragment_map[f_idx])
         {
             pending_fragments.set(f_idx);
         }
     }
+
+    rx_ring_front = modN(rx_ring_front + 1, RX_RING_SIZE);
+    rx_ring_alloc -= 1;
+    assert(rx_ring_alloc >= 0);
 }
 
 
@@ -1023,29 +1047,7 @@ void Aggregator::process_packet(const uint8_t *buf, size_t size, uint8_t wlan_id
     p->fragment_map[fragment_idx] = decrypted_len;
     p->has_fragments += 1;
 
-    // Check if we use current (oldest) block
-    // then we can optimize and don't wait for all K fragments
-    // and send packets if there are no gaps in fragments from the beginning of this block
-    if(ring_idx == rx_ring_front)
-    {
-        // check if there are any packets without gaps
-        // and send them immediately
-        while(p->fragment_to_send_idx < fec_k && p->fragment_map[p->fragment_to_send_idx])
-        {
-            send_packet(ring_idx, p->fragment_to_send_idx);
-            p->fragment_to_send_idx += 1;
-        }
-
-        // remove block if all K elements (without gaps) were sent
-        if(p->fragment_to_send_idx == fec_k)
-        {
-            close_block(ring_idx);
-            rx_ring_front = modN(rx_ring_front + 1, RX_RING_SIZE);
-            rx_ring_alloc -= 1;
-            assert(rx_ring_alloc >= 0);
-            return;
-        }
-    }
+    send_ready();
 
     // Check that this block has K elements (with gaps) and can be recovered via FEC
     if(p->fragment_to_send_idx < fec_k && p->has_fragments == fec_k)
@@ -1106,11 +1108,8 @@ void Aggregator::process_packet(const uint8_t *buf, size_t size, uint8_t wlan_id
             p->fragment_to_send_idx += 1;
         }
 
-        // remove block
-        close_block(ring_idx);
-        rx_ring_front = modN(rx_ring_front + 1, RX_RING_SIZE);
-        rx_ring_alloc -= 1;
-        assert(rx_ring_alloc >= 0);
+        close_front_block();
+        send_ready();
     }
 }
 
