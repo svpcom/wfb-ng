@@ -314,6 +314,18 @@ class TXRXTestCase(unittest.TestCase):
         yield wait_for(lambda: len(self.rxp.rxq) >= 10, timeout=1.0)
         self.assertEqual([b'm%d' % (i + 1,) for i in range(10)], self.rxp.rxq)
 
+    @defer.inlineCallbacks
+    def test_a_loss_after_the_first_packet_counts(self):
+        # of block 1 only the data packets 1 and 3 come, block 2 lets them go
+        yield self.cmdp.set_fec_timeout(0)
+        for i in range(16):
+            self.txp.send_msg(b'm%d' % (i + 1,))
+        yield wait_for(lambda: len(self.txp.rxq) >= 25)
+        for i in [0, 1, 3] + list(range(13, 21)):
+            self.rxp.send_msg(self.txp.rxq[i])
+        yield wait_for(lambda: self.ap.rx_stats is not None and self.ap.rx_stats['out'][1] >= 10)
+        self.assertEqual((self.ap.rx_stats['out'][1], self.ap.rx_stats['lost'][1]), (10, 6))
+
     def test_keys(self):
         keys = [open(k, 'rb').read() for k in ('gs.key', 'drone.key')]
         self.assertEqual(len(keys), 2)

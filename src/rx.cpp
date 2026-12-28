@@ -283,7 +283,7 @@ Aggregator::Aggregator(const string &keypair, uint64_t epoch, uint32_t channel_i
     count_p_all(0), count_b_all(0), count_p_dec_err(0), count_p_session(0), count_p_data(0), count_p_fec_recovered(0),
     count_p_lost(0), count_p_bad(0), count_p_override(0), count_p_outgoing(0), count_b_outgoing(0), count_p_frags(0),
     count_p_frags_lost(0),
-    fec_p(NULL), fec_k(-1), fec_n(-1), seq(0), rx_ring{}, rx_ring_front(0), rx_ring_alloc(0),
+    fec_p(NULL), fec_k(-1), fec_n(-1), next_seq(0), rx_ring{}, rx_ring_front(0), rx_ring_alloc(0),
     last_known_block((uint64_t)-1), block_timeout(0), pending_block((uint64_t)-1), epoch(epoch), channel_id(channel_id),
     decrypted_packets(AGG_ROTATE_MS)
 {
@@ -335,7 +335,7 @@ void Aggregator::init_fec(int k, int n)
     rx_ring_alloc = 0;
     last_known_block = (uint64_t)-1;
     pending_block = (uint64_t)-1;
-    seq = 0;
+    next_seq = 0;
 
     for(int ring_idx = 0; ring_idx < RX_RING_SIZE; ring_idx++)
     {
@@ -1121,24 +1121,24 @@ void Aggregator::send_packet(int ring_idx, int fragment_idx)
     uint16_t packet_size = be16toh(packet_hdr->packet_size);
     uint64_t packet_seq = rx_ring[ring_idx].block_idx * fec_k + fragment_idx;
 
-    if (packet_seq > seq + 1 && seq > 0)
+    if (next_seq > 0 && packet_seq > next_seq)
     {
-        uint32_t lost_count = (uint32_t)(packet_seq - seq - 1);
+        uint32_t lost_count = (uint32_t)(packet_seq - next_seq);
         ANDROID_IPC_MSG("PKT_LOST\t%u", lost_count);
         count_p_lost += lost_count;
 
         // Immediate packet loss notification
         if (packet_loss_listener_ != NULL)
         {
-            packet_loss_listener_->on_packet_loss(lost_count, seq, packet_seq);
+            packet_loss_listener_->on_packet_loss(lost_count, next_seq - 1, packet_seq);
         }
     }
 
-    seq = packet_seq;
+    next_seq = packet_seq + 1;
 
     if(packet_size > MAX_PAYLOAD_SIZE)
     {
-        WFB_ERR("Corrupted packet %" PRIu64 "\n", seq);
+        WFB_ERR("Corrupted packet %" PRIu64 "\n", packet_seq);
         count_p_bad += 1;
     }
     else if(!(flags & WFB_PACKET_FEC_ONLY))

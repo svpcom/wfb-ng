@@ -362,7 +362,7 @@ private:
     int fec_n;  // RS total number of fragments in block
     uint8_t session_hash[crypto_generichash_BYTES];
 
-    uint64_t seq;
+    uint64_t next_seq;  // the packet expected next, 0 before the first one of a session
     rx_ring_item_t rx_ring[RX_RING_SIZE];
     int rx_ring_front; // current packet
     int rx_ring_alloc; // number of allocated entries
