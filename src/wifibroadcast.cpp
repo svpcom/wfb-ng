@@ -200,6 +200,7 @@ radiotap_header_t init_radiotap_header(uint8_t stbc,
 
         switch(bandwidth)
         {
+        case 5:
         case 10:
         case 20:
             flags |= IEEE80211_RADIOTAP_MCS_BW_20;
@@ -263,6 +264,7 @@ radiotap_header_t init_radiotap_header(uint8_t stbc,
 
         switch(bandwidth)
         {
+        case 5:
         case 10:
         case 20:
             res.header[VHT_BW_OFF] = IEEE80211_RADIOTAP_VHT_BW_20M;
