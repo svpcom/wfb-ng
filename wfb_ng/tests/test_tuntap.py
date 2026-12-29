@@ -94,7 +94,8 @@ class TunUndeliveredTestCase(unittest.TestCase):
 
         try:
             for _ in range(100):
-                if b'192.168.78.1' in subprocess.check_output(['ip', 'addr']):
+                # not every link: under qemu-user iproute2 5.5 exits with 1 on eth0 of a docker container
+                if subprocess.check_output(['ip', 'addr', 'show', 'to', '192.168.78.1']):
                     break
                 time.sleep(0.05)
 
